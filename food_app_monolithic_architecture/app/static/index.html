@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Food Ordering App</title>
+<style>
+  :root { --ink:#1b1f2a; --muted:#667085; --paper:#f4f6f8; --card:#fff; --line:#e2e6ea; --accent:#0b6e4f; --accent-ink:#fff; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0 12px 0 0; letter-spacing:-.01em; }
+  #nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .who { color:var(--muted); font-size:14px; margin-left:8px; }
+  main { max-width:760px; margin:24px auto; padding:0 16px 64px; }
+  h2 { font-size:22px; margin:0 0 4px; }
+  button { font:inherit; padding:7px 14px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+  button.link { border:none; background:none; color:var(--accent); padding:0 0 12px; }
+  input, select { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); width:100%; }
+  .muted { color:var(--muted); font-size:14px; }
+  .list { list-style:none; padding:0; margin:16px 0; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .list li { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:14px 16px; }
+  .list li + li { border-top:1px solid var(--line); }
+  .right { display:flex; gap:10px; align-items:center; white-space:nowrap; }
+  .order { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:12px 0; }
+  .order header { all:unset; display:flex; justify-content:space-between; gap:8px; }
+  .pill { background:var(--paper); border:1px solid var(--line); border-radius:99px; padding:2px 10px; font-size:13px; }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; gap:10px; margin:12px 0; }
+  .timeline { margin:10px 0 0; padding-left:18px; }
+  .timeline li { margin:2px 0; }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:8px; opacity:0; pointer-events:none; transition:opacity .2s; max-width:90vw; }
+  #toast.show { opacity:1; } #toast.bad { background:var(--bad); }
+  @media (prefers-reduced-motion:reduce) { #toast { transition:none; } }
+</style>
+</head>
+<body>
+<header><h1>Food Ordering App</h1><nav id="nav"></nav></header>
+<main id="view"></main>
+<div id="toast" role="status"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const inr = n => "\u20B9" + Number(n).toFixed(2);
+const LABEL = { PENDING_PAYMENT:"Awaiting payment", PLACED:"Order placed", CONFIRMED:"Confirmed", PREPARING:"Being prepared",
+  READY:"Ready for pickup", OUT_FOR_DELIVERY:"Out for delivery", DELIVERED:"Delivered", CANCELLED:"Cancelled" };
+let token = localStorage.getItem("token");
+let user = JSON.parse(localStorage.getItem("user") || "null");
+
+async function api(path, method = "GET", body) {
+  const res = await fetch("/api" + path, { method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function toast(msg, bad) {
+  const t = $("#toast"); t.textContent = msg; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.className = "", 3500);
+}
+const view = html => $("#view").innerHTML = html;
+const run = async fn => { try { await fn(); } catch (e) { toast(e.message, true); } };
+
+function nav() {
+  const items = !user ? [["restaurants","Restaurants"],["login","Sign in"]]
+    : user.role === "customer" ? [["restaurants","Restaurants"],["cart","Cart"],["orders","My orders"]]
+    : user.role === "admin" ? [["staff","Orders and dispatch"],["restaurants","Restaurants"]]
+    : [["deliveries","My deliveries"]];
+  $("#nav").innerHTML = items.map(([k,l]) => `<button data-go="${k}">${l}</button>`).join("") +
+    (user ? `<span class="who">${esc(user.name)}</span><button data-act="logout">Sign out</button>` : "");
+}
+function setSession(data) {
+  token = data.token; user = data.user;
+  localStorage.setItem("token", token); localStorage.setItem("user", JSON.stringify(user));
+  nav(); go[user.role === "admin" ? "staff" : user.role === "delivery" ? "deliveries" : "restaurants"]();
+}
+
+const payFields = () => `<div class="grid pay">
+  <select class="method" aria-label="Payment method"><option value="upi">UPI</option><option value="card">Card</option><option value="cod">Cash on delivery</option></select>
+  <input class="detail" placeholder="UPI id, e.g. name@upi" aria-label="Payment details"></div>`;
+function readPay(root) {
+  const method = root.querySelector(".method").value, v = root.querySelector(".detail").value;
+  return method === "card" ? { method, card_number: v } : method === "upi" ? { method, upi_id: v } : { method };
+}
+document.addEventListener("change", e => {
+  if (!e.target.classList.contains("method")) return;
+  const d = e.target.parentElement.querySelector(".detail"), m = e.target.value;
+  d.style.display = m === "cod" ? "none" : "";
+  d.placeholder = m === "card" ? "Card number (demo: ending 0000 is declined)" : "UPI id, e.g. name@upi";
+});
+
+/* ---------- Accounts ---------- */
+function showLogin() {
+  view(`<h2>Sign in</h2><div class="grid">
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+    <div class="row"><button class="primary" data-act="login">Sign in</button></div></div>
+    <h2 style="margin-top:32px">Create account</h2><div class="grid">
+    <input id="r-name" placeholder="Name"><input id="r-email" type="email" placeholder="Email">
+    <input id="r-password" type="password" placeholder="Password (min 6 characters)">
+    <input id="r-phone" placeholder="Phone"><input id="r-address" placeholder="Delivery address">
+    <div class="row"><button class="primary" data-act="register">Create account</button></div></div>
+    <p class="muted">Demo staff: admin@food.local / admin123, agent1@food.local / agent123</p>`);
+}
+
+/* ---------- Restaurant listing and menus ---------- */
+async function showRestaurants() {
+  const rs = await api("/restaurants");
+  view(`<h2>Restaurants</h2><ul class="list">${rs.map(r => `<li><div><strong>${esc(r.name)}</strong>
+    <div class="muted">${esc(r.cuisine)} - ${esc(r.address)} - rated ${r.rating}</div></div>
+    <button data-act="open-menu" data-id="${r.id}">${r.is_open ? "View menu" : "Closed"}</button></li>`).join("")}</ul>`);
+}
+async function showMenu(id) {
+  const [r, items] = await Promise.all([api("/restaurants/" + id), api(`/restaurants/${id}/menu`)]);
+  view(`<button class="link" data-go="restaurants">Back to restaurants</button><h2>${esc(r.name)}</h2>
+    <p class="muted">${esc(r.cuisine)} - ${esc(r.address)}</p><ul class="list">${items.map(m => `<li>
+    <div><strong>${esc(m.name)}</strong><div class="muted">${esc(m.description)}</div></div>
+    <div class="right">${inr(m.price)} ${m.available && r.is_open ? `<button data-act="add" data-id="${m.id}">Add</button>` : `<span class="muted">Unavailable</span>`}</div></li>`).join("")}</ul>`);
+}
+
+/* ---------- Cart, checkout and payment ---------- */
+async function showCart() {
+  const c = await api("/cart");
+  if (!c.items.length) return view(`<h2>Your cart is empty</h2><p class="muted">Pick a restaurant and add something to eat.</p><button data-go="restaurants">Browse restaurants</button>`);
+  view(`<h2>Cart</h2><ul class="list">${c.items.map(i => `<li><div><strong>${esc(i.name)}</strong><div class="muted">${inr(i.price)} each</div></div>
+    <div class="right"><button data-act="qty" data-id="${i.menu_item_id}" data-q="${i.quantity - 1}" aria-label="Decrease">-</button>${i.quantity}
+    <button data-act="qty" data-id="${i.menu_item_id}" data-q="${i.quantity + 1}" aria-label="Increase">+</button>
+    <strong>${inr(i.line_total)}</strong></div></li>`).join("")}</ul>
+    <p>Subtotal: <strong>${inr(c.subtotal)}</strong> <span class="muted">(delivery fee added at checkout)</span></p>
+    <div class="grid"><input id="addr" placeholder="Delivery address" value="${esc(user.address || "")}">
+    <div id="cartpay">${payFields()}</div><div class="row"><button class="primary" data-act="checkout">Place order and pay</button></div></div>`);
+}
+
+/* ---------- Orders and tracking ---------- */
+async function showOrders() {
+  const os = await api("/orders");
+  if (!os.length) return view(`<h2>No orders yet</h2><button data-go="restaurants">Browse restaurants</button>`);
+  view(`<h2>My orders</h2>${os.map(o => `<div class="order"><header><strong>Order #${o.id}</strong><span class="pill">${LABEL[o.status] || o.status}</span></header>
+    <div class="muted">${inr(o.total)} to ${esc(o.delivery_address)}</div>
+    ${o.status === "PENDING_PAYMENT" ? `<div class="payarea">${payFields()}<div class="row"><button class="primary" data-act="pay" data-id="${o.id}">Pay ${inr(o.total)}</button></div></div>` : ""}
+    <div class="row"><button data-act="track" data-id="${o.id}">Track order</button>
+    ${["PENDING_PAYMENT","PLACED"].includes(o.status) ? `<button data-act="cancel" data-id="${o.id}">Cancel</button>` : ""}</div>
+    <div id="track-${o.id}"></div></div>`).join("")}`);
+}
+async function showTracking(id) {
+  const t = await api(`/orders/${id}/tracking`);
+  $("#track-" + id).innerHTML = `<ol class="timeline">${t.timeline.map(e => `<li>${LABEL[e.status] || e.status} <span class="muted">${esc(e.created_at)}</span></li>`).join("")}</ol>` +
+    (t.delivery_agent ? `<p class="muted">Delivery partner: ${esc(t.delivery_agent.name)} (${esc(t.delivery_agent.phone)})</p>` : "");
+}
+
+/* ---------- Staff: kitchen and dispatch (admin) ---------- */
+async function showStaff() {
+  const os = await api("/orders");
+  const rows = await Promise.all(os.map(async o => {
+    let action = "";
+    if (["PLACED","CONFIRMED","PREPARING"].includes(o.status)) action = `<button class="primary" data-act="advance" data-id="${o.id}">Move to next stage</button>`;
+    if (o.status === "READY") {
+      const t = await api(`/orders/${o.id}/tracking`);
+      action = t.delivery_agent ? `<span class="muted">Assigned to ${esc(t.delivery_agent.name)}</span>` : `<button class="primary" data-act="assign" data-id="${o.id}">Assign delivery partner</button>`;
+    }
+    return `<div class="order"><header><strong>Order #${o.id}</strong><span class="pill">${LABEL[o.status] || o.status}</span></header>
+      <div class="muted">${inr(o.total)} to ${esc(o.delivery_address)}</div><div class="row">${action}</div></div>`;
+  }));
+  view(`<h2>Orders and dispatch</h2>${rows.join("") || "<p class='muted'>No orders yet.</p>"}`);
+}
+
+/* ---------- Delivery partner ---------- */
+async function showDeliveries() {
+  const ds = await api("/delivery/my");
+  view(`<h2>My deliveries</h2>${ds.map(d => `<div class="order"><header><strong>Order #${d.order_id}</strong><span class="pill">${d.status === "ASSIGNED" ? "To pick up" : "On the way"}</span></header>
+    <div class="muted">${esc(d.delivery_address)} - collect ${inr(d.total)} if cash</div><div class="row">
+    <button class="primary" data-act="deliv" data-id="${d.order_id}" data-status="${d.status === "ASSIGNED" ? "PICKED_UP" : "DELIVERED"}">
+    ${d.status === "ASSIGNED" ? "Mark picked up" : "Mark delivered"}</button></div></div>`).join("") || "<p class='muted'>Nothing assigned right now.</p>"}`);
+}
+
+const go = { restaurants: showRestaurants, cart: showCart, orders: showOrders, staff: showStaff, deliveries: showDeliveries, login: showLogin };
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-go],[data-act]"); if (!b) return;
+  run(async () => {
+    if (b.dataset.go) return go[b.dataset.go]();
+    const { act, id, q, status } = b.dataset;
+    if (act === "open-menu") return showMenu(id);
+    if (act === "login") setSession(await api("/auth/login", "POST", { email: $("#email").value, password: $("#password").value }));
+    else if (act === "register") setSession(await api("/auth/register", "POST", { name: $("#r-name").value, email: $("#r-email").value,
+      password: $("#r-password").value, phone: $("#r-phone").value, address: $("#r-address").value }));
+    else if (act === "logout") { localStorage.clear(); token = user = null; nav(); showRestaurants(); }
+    else if (act === "add") {
+      if (!user || user.role !== "customer") { toast("Sign in as a customer to order", true); return showLogin(); }
+      await api("/cart/items", "POST", { menu_item_id: +id, quantity: 1 }); toast("Added to cart");
+    }
+    else if (act === "qty") { await api(`/cart/items/${id}`, "PUT", { quantity: +q }); showCart(); }
+    else if (act === "checkout") {
+      const order = await api("/orders", "POST", { delivery_address: $("#addr").value.trim() });
+      try { await api("/payments", "POST", { order_id: order.id, ...readPay($("#cartpay")) }); toast("Order placed"); }
+      catch (err) { toast(err.message + ". Your order is saved; retry payment below.", true); }
+      showOrders();
+    }
+    else if (act === "pay") { await api("/payments", "POST", { order_id: +id, ...readPay(b.closest(".payarea")) }); toast("Payment successful"); showOrders(); }
+    else if (act === "cancel") { await api(`/orders/${id}/cancel`, "POST"); toast("Order cancelled"); showOrders(); }
+    else if (act === "track") await showTracking(id);
+    else if (act === "advance") { await api(`/orders/${id}/status`, "PATCH"); showStaff(); }
+    else if (act === "assign") { await api(`/delivery/assign/${id}`, "POST", {}); toast("Delivery partner assigned"); showStaff(); }
+    else if (act === "deliv") { await api(`/delivery/${id}/status`, "PATCH", { status }); showDeliveries(); }
+  });
+});
+
+nav();
+run(() => user ? go[user.role === "admin" ? "staff" : user.role === "delivery" ? "deliveries" : "restaurants"]() : showRestaurants());
+</script>
+</body>
+</html>

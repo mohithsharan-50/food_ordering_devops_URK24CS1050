@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Start gateway + services
+        run: |
+          python run_local.py &
+          for i in $(seq 1 30); do curl -sf http://localhost:8000/health/all && break; sleep 1; done
+      - name: End-to-end tests through the gateway
+        run: pytest -q tests
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 50 .data/*.log
