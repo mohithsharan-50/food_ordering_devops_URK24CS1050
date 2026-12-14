@@ -1,6 +1,6 @@
 # Food Ordering App (Monolith)
 
-One Flask application, one SQLite database, one Docker image. All 8 features are modules (blueprints) inside the same deployable.
+One Flask application and one SQLite database, deployed as a single unit. All 8 features are modules (blueprints) inside the same deployable.
 
 | # | Feature | File |
 |---|---------|------|
@@ -24,7 +24,6 @@ The browser UI (`app/static/index.html`) is served by the same Flask process at 
     pip install -r requirements.txt
     python run.py                 # open http://localhost:5000 in the browser
     pytest -q                     # tests
-    docker compose up --build     # containerised
 
 Demo logins (seeded): `admin@food.local / admin123`, `agent1@food.local / agent123`.
 
@@ -69,7 +68,7 @@ Agent: `PATCH /api/delivery/<id>/status` with `{"status":"PICKED_UP"}` then `{"s
 ## DevOps notes (for your report)
 
 - **Monolith:** single codebase, single process, single DB -> one build, one deploy, one rollback.
-- **CI:** `.github/workflows/ci.yml` runs tests, builds the image, and smoke-tests `/health`.
+- **CI:** `.github/workflows/ci.yml` installs dependencies and runs the tests on every push.
 - **Config via env vars:** `SECRET_KEY`, `DATABASE`, `DELIVERY_FEE` (12-factor).
 - **Trade-offs to discuss:** SQLite/1 worker is simple but doesn't scale horizontally; for production move to PostgreSQL and run multiple replicas behind a load balancer. The whole app must be redeployed for any change, and one bug can affect every feature.
 - **Payments:** `charge()` is a mock. Replace with Razorpay/Stripe; never store full card numbers.

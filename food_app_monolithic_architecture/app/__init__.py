@@ -24,7 +24,7 @@ def create_app(config=None):
     def index():
         return app.send_static_file("index.html")
 
-    @app.get("/health")  # used by Docker/Kubernetes health checks and CI smoke tests
+    @app.get("/health")  # simple liveness check
     def health():
         get_db().execute("SELECT 1")
         return jsonify(status="ok")
